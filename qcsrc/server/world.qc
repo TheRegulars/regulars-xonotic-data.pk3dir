@@ -2518,6 +2518,9 @@ void EndFrame()
 			// the snapshot sent this frame already has the corpse size
 			antilag_record_size(it, CS(it), altime);
 		}
+		// the bug #2b latch only spans the moves of one server frame
+		CS(it).antilag_tap_pending = false;
+		CS(it).antilag_tap_other = false;
 	});
 	IL_EACH(g_monsters, true,
 	{
