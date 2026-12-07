@@ -18,6 +18,23 @@ void antilag_restore_all(entity ignore);
 
 float antilag_getlag(entity e); // returns antilag latency for clients, plus any modifiers (such as noantilag)
 
+// g_antilag_bbox_compare (experiment, remove afterwards): every antilagged hitscan shot is also
+// traced with the targets' present hitbox sizes (the antilag before g_antilag_bbox). Each player
+// the two traces disagree on is logged as an ANTILAG_BBOX_DIFF line, and an ANTILAG_BBOX_STATS
+// line with the totals is printed per map. Damage always comes from the real (g_antilag_bbox) shot.
+bool autocvar_g_antilag_bbox_compare;
+.bool antilag_cmp_hit; // hit by the trace with the present hitbox sizes
+.bool antilag_cmp_hs; // and a headshot there
+.bool antilag_cmp_real; // hit by the real shot
+.bool antilag_cmp_real_hs; // and a headshot there
+.bool antilag_cmp_dead; // already dead when hit
+.float antilag_cmp_then_z, antilag_cmp_now_z; // maxs_z the shooter saw / present maxs_z
+int antilag_cmp_shots; // compared shots (each bullet and pellet counts)
+int antilag_cmp_rewound; // of those, shots where some target's hitbox size was rewound
+int antilag_bbox_present_all(entity ignore, bool present);
+void antilag_bbox_compare_finish(entity shooter, float lag, string wepname);
+void antilag_bbox_compare_stats();
+
 .float antilag_debug;
 
 #define ANTILAG_LATENCY(e) min(0.4, CS(e).ping * 0.001)

@@ -3,9 +3,11 @@
 #include <common/monsters/sv_monsters.qh>
 #include <common/state.qh>
 #include <common/stats.qh>
+#include <common/teams.qh>
 #include <common/vehicles/all.qh>
 #include <common/weapons/_all.qh>
 #include <server/antilag.qh>
+#include <server/intermission.qh>
 #include <server/weapons/common.qh>
 
 const int ANTILAG_MAX_ORIGINS = 64;
@@ -271,6 +273,120 @@ void antilag_restore_all(entity ignore)
 		antilag_restore(it, it);
 	});
 }
+
+// ---- g_antilag_bbox_compare (experiment, remove afterwards), see antilag.qh
+
+int antilag_cmp_diffs, antilag_cmp_diffs_alive_enemy;
+
+// while e is taken back: give it its present hitbox size again (present) or the rewound one
+int antilag_bbox_present(entity e, entity store, bool present)
+{
+	if (!store.antilag_takenback || !store.antilag_size_rewound)
+	{
+		if (present)
+			e.antilag_cmp_then_z = e.antilag_cmp_now_z = e.maxs.z;
+		return 0;
+	}
+	int j = store.antilag_size_rewound - 1;
+	vector m = store.antilag_size_maxs[j];
+	if (present)
+	{
+		e.antilag_cmp_then_z = m.z;
+		e.antilag_cmp_now_z = store.antilag_saved_maxs.z;
+		e.mins = store.antilag_saved_mins;
+		e.maxs = store.antilag_saved_maxs;
+		e.view_ofs = store.antilag_saved_vofs;
+	}
+	else
+	{
+		// exactly what antilag_takeback_size applied, so antilag_restore_size still recognizes it
+		e.mins = store.antilag_size_mins[j];
+		e.maxs = m;
+		e.view_ofs = store.antilag_size_vofs[j];
+	}
+	e.size = e.maxs - e.mins;
+	setorigin(e, e.origin); // relink with the new size
+	return 1;
+}
+
+// After antilag_takeback_all(ignore, ...): switch every rewound hitbox size to the present one
+// (present = true, which is the antilag before g_antilag_bbox) or back to the rewound one.
+// Returns how many entities have a rewound size: if 0, the two can't differ.
+int antilag_bbox_present_all(entity ignore, bool present)
+{
+	int n = 0;
+	FOREACH_CLIENT(IS_PLAYER(it) && it != ignore,
+	{
+		n += antilag_bbox_present(it, CS(it), present);
+	});
+	IL_EACH(g_monsters, it != ignore,
+	{
+		n += antilag_bbox_present(it, it, present);
+	});
+	IL_EACH(g_projectiles, it != ignore && it.classname == "nade",
+	{
+		n += antilag_bbox_present(it, it, present);
+	});
+	return n;
+}
+
+string antilag_bbox_hull(entity e, float z)
+{
+	if (z == STAT(PL_MAX, e).z)
+		return "stand";
+	if (z == STAT(PL_CROUCH_MAX, e).z)
+		return "crouch";
+	return ftos(z);
+}
+
+string antilag_bbox_name(entity e)
+{
+	return strcat("#", itos(e.playerid), " \"", strreplace("\"", "'", strdecolorize(e.netname)), "\"");
+}
+
+// Compares the marks the shot left (.antilag_cmp_*), logs the players where the real shot and the
+// one with the present hitbox sizes disagree, and clears the marks.
+// "bbox_only": only the real shot hit (a hit the old antilag would have missed)
+// "old_only": only the old antilag would have hit
+void antilag_bbox_compare_finish(entity shooter, float lag, string wepname)
+{
+	FOREACH_CLIENT(IS_PLAYER(it),
+	{
+		string res = "";
+		if (it.antilag_cmp_real != it.antilag_cmp_hit)
+			res = (it.antilag_cmp_real ? "hit=bbox_only" : "hit=old_only");
+		else if (it.antilag_cmp_real && it.antilag_cmp_real_hs != it.antilag_cmp_hs)
+			res = (it.antilag_cmp_real_hs ? "headshot=bbox_only" : "headshot=old_only");
+		if (res != "")
+		{
+			bool enemy = !SAME_TEAM(shooter, it);
+			++antilag_cmp_diffs;
+			if (enemy && !it.antilag_cmp_dead)
+				++antilag_cmp_diffs_alive_enemy;
+			// builtins get at most 8 parameters, hence the pieces
+			string state = strcat((it.antilag_cmp_dead ? "dead" : "alive"), (enemy ? ",enemy" : ",teammate"));
+			string who = strcat(" hull=", antilag_bbox_hull(it, it.antilag_cmp_then_z), ">",
+				antilag_bbox_hull(it, it.antilag_cmp_now_z), " shooter=", antilag_bbox_name(shooter),
+				" target=", antilag_bbox_name(it));
+			LOG_INFOF("ANTILAG_BBOX_DIFF %s map=%s weapon=%s lag=%dms %s target=%s%s",
+				strftime(true, "%Y-%m-%d %H:%M:%S"), GetMapname(), wepname, rint(lag * 1000), res, state, who);
+		}
+		it.antilag_cmp_hit = it.antilag_cmp_hs = it.antilag_cmp_real = it.antilag_cmp_real_hs = false;
+		it.antilag_cmp_dead = false;
+	});
+}
+
+// once per map (from Shutdown)
+void antilag_bbox_compare_stats()
+{
+	if (!antilag_cmp_shots)
+		return;
+	LOG_INFOF("ANTILAG_BBOX_STATS %s map=%s minutes=%.1f shots=%d rewound=%d diffs=%d diffs_alive_enemy=%d",
+		strftime(true, "%Y-%m-%d %H:%M:%S"), GetMapname(), time / 60,
+		antilag_cmp_shots, antilag_cmp_rewound, antilag_cmp_diffs, antilag_cmp_diffs_alive_enemy);
+}
+
+// ---- end of g_antilag_bbox_compare
 
 float antilag_getlag(entity e)
 {

@@ -2601,6 +2601,8 @@ void Shutdown()
 	{
 		world_initialized = 0;
 
+		antilag_bbox_compare_stats(); // g_antilag_bbox_compare experiment
+
 		// if a timeout is active, reset the slowmo value to normal
 		if(timeout_status == TIMEOUT_ACTIVE)
 			cvar_set("slowmo", ftos(orig_slowmo));

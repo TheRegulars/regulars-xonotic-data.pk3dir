@@ -258,6 +258,75 @@ void FireRailgunBullet_cb(vector start, vector hit, vector end)
 		}
 	});
 }
+
+.float antilag_cmp_solid;
+.entity antilag_cmp_chain;
+/// g_antilag_bbox_compare (experiment, remove afterwards): trace the beam FireRailgunBullet just
+/// traced again with the targets' present hitbox sizes and log the players only one of them hit.
+/// Called after the real beam, before any damage. Mirrors its loop, without effects.
+void FireRailgunBullet_compare(entity this, vector start, vector end, int deathtype)
+{
+	if (!autocvar_g_antilag_bbox_compare || !autocvar_g_antilag_bbox || !IS_REAL_CLIENT(this))
+		return;
+	float lag = (CS(this).antilag_debug ? CS(this).antilag_debug : ANTILAG_LATENCY(this));
+	if (lag < 0.001)
+		return; // the real beam wasn't antilagged either
+	++antilag_cmp_shots;
+
+	antilag_takeback_all(this, lag);
+	if (!antilag_bbox_present_all(this, true))
+	{
+		antilag_restore_all(this);
+		return; // no target's hitbox size was rewound: same result
+	}
+	++antilag_cmp_rewound;
+
+	int oldsolid = this.dphitcontentsmask;
+	this.dphitcontentsmask = DPCONTENTS_SOLID | DPCONTENTS_BODY | DPCONTENTS_CORPSE;
+	bool takenback = true;
+	entity chain = NULL;
+	entity o = this;
+	for (;;)
+	{
+		WarpZone_TraceBox_ThroughZone(start, '0 0 0', '0 0 0', end, false, o, NULL, func_null);
+		if (o && WarpZone_trace_firstzone)
+		{
+			// like the real beam: retrace from the start, now without antilag
+			o = NULL;
+			antilag_bbox_present_all(this, false);
+			antilag_restore_all(this);
+			takenback = false;
+			continue;
+		}
+		if (trace_ent == NULL || trace_fraction == 1 || trace_ent.solid == SOLID_BSP)
+			break;
+		if (IS_PLAYER(trace_ent))
+		{
+			trace_ent.antilag_cmp_hit = true;
+			trace_ent.antilag_cmp_dead = IS_DEAD(trace_ent);
+		}
+		trace_ent.antilag_cmp_solid = trace_ent.solid;
+		trace_ent.antilag_cmp_chain = chain;
+		chain = trace_ent;
+		trace_ent.solid = SOLID_NOT;
+	}
+	for (entity e = chain; e; e = e.antilag_cmp_chain)
+		e.solid = e.antilag_cmp_solid;
+	this.dphitcontentsmask = oldsolid;
+	if (takenback)
+	{
+		antilag_bbox_present_all(this, false);
+		antilag_restore_all(this);
+	}
+
+	IL_EACH(g_railgunhit, it.railgunhit && IS_PLAYER(it),
+	{
+		it.antilag_cmp_real = true;
+		it.antilag_cmp_dead = IS_DEAD(it);
+	});
+	antilag_bbox_compare_finish(this, lag, DEATH_WEAPONOF(deathtype).netname);
+}
+
 void FireRailgunBullet(entity this, .entity weaponentity, vector start, vector end, float bdamage, bool headshot_notify, float bforce, float mindist, float maxdist, float halflifedist, float forcehalflifedist, int deathtype)
 {
 	vector dir = normalize(end - start);
@@ -314,6 +383,8 @@ void FireRailgunBullet(entity this, .entity weaponentity, vector start, vector e
 
 	// Find all the entities the railgun hit and restore their solid state
 	IL_EACH(g_railgunhit, it.railgunhit, it.solid = it.railgunhitsolidbackup);
+
+	FireRailgunBullet_compare(this, start, end, deathtype); // g_antilag_bbox_compare experiment
 
 	// Play the sound for all players (even those hit)
 	entity pseudoprojectile = NULL;
@@ -379,6 +450,89 @@ void fireBullet_trace_callback(vector start, vector hit, vector end)
 	fireBullet_last_hit = NULL;
 }
 
+void fireBullet_compare_callback(vector start, vector hit, vector end)
+{
+	WarpZone_trace_forent = NULL;
+	fireBullet_last_hit = NULL;
+}
+
+/// g_antilag_bbox_compare (experiment, remove afterwards): mark the players this bullet hits with
+/// the hitbox sizes the world currently has (the caller switched them to the present ones).
+/// Copy of the trace and penetration logic of fireBullet_falloff without effects or damage:
+/// keep in sync with it.
+void fireBullet_compare(entity this, vector start, vector dir, vector end, float max_solid_penetration, float headshot_multiplier)
+{
+	float solid_penetration_fraction = 1;
+	fireBullet_last_hit = NULL;
+	WarpZone_trace_forent = this;
+	for (;;)
+	{
+		WarpZone_TraceLine_ThroughZone(start, end, false, WarpZone_trace_forent, NULL, fireBullet_compare_callback);
+		dir = WarpZone_TransformVelocity(WarpZone_trace_transform, dir);
+		end = WarpZone_TransformOrigin(WarpZone_trace_transform, end);
+		start = trace_endpos;
+		entity hit = trace_ent;
+
+		if (trace_fraction == 1)
+			break;
+		if (trace_dphitq3surfaceflags & Q3SURFACEFLAG_SKY)
+			break;
+
+		bool is_weapclip = false;
+		if ((trace_dphitq3surfaceflags & Q3SURFACEFLAG_NODRAW)
+		&& !(trace_dphitq3surfaceflags & Q3SURFACEFLAG_NONSOLID)
+		&& !(trace_dphitcontents & DPCONTENTS_OPAQUE))
+			is_weapclip = true;
+
+		if (hit && hit != WarpZone_trace_forent && hit != fireBullet_last_hit)
+		{
+			fireBullet_last_hit = hit;
+			if (IS_PLAYER(hit))
+			{
+				hit.antilag_cmp_hit = true;
+				hit.antilag_cmp_dead = IS_DEAD(hit);
+				if (headshot_multiplier && Headshot(hit, this, start, end))
+					hit.antilag_cmp_hs = true;
+			}
+		}
+
+		if (is_weapclip && !autocvar_g_ballistics_penetrate_clips)
+			break;
+
+		if (start.x > world.maxs.x || start.y > world.maxs.y || start.z > world.maxs.z
+		||  start.x < world.mins.x || start.y < world.mins.y || start.z < world.mins.z)
+			break;
+
+		float maxdist;
+		entity hitstore = IS_PLAYER(hit) ? PS(hit) : hit;
+		if (max_solid_penetration < 0)
+			break;
+		else if (hitstore.ballistics_density < -1)
+			break;
+		else if (hitstore.ballistics_density < 0)
+			maxdist = vlen(hit.maxs - hit.mins) + 1;
+		else if (hitstore.ballistics_density == 0)
+			maxdist = max_solid_penetration * solid_penetration_fraction;
+		else
+			maxdist = max_solid_penetration * solid_penetration_fraction / hitstore.ballistics_density;
+
+		if (maxdist <= autocvar_g_ballistics_mindistance)
+			break;
+
+		traceline_inverted (start, start + dir * maxdist, MOVE_NORMAL, WarpZone_trace_forent, true, hit);
+		if (trace_fraction == 1)
+			break;
+
+		float dist_taken = max(autocvar_g_ballistics_mindistance, vlen(trace_endpos - start));
+		float fraction_used_of_what_is_left = dist_taken / maxdist;
+		solid_penetration_fraction -= solid_penetration_fraction * fraction_used_of_what_is_left;
+		solid_penetration_fraction = max(solid_penetration_fraction, 0);
+
+		start = trace_endpos;
+	}
+	fireBullet_last_hit = NULL;
+}
+
 void fireBullet_falloff(entity this, .entity weaponentity, vector start, vector dir,
                         float spread, float max_solid_penetration, float damage,
                         float falloff_halflife, float falloff_mindist,
@@ -404,6 +558,23 @@ void fireBullet_falloff(entity this, .entity weaponentity, vector start, vector 
 	int oldsolid = this.dphitcontentsmask;
 	if (this)
 		this.dphitcontentsmask = DPCONTENTS_SOLID | DPCONTENTS_BODY | DPCONTENTS_CORPSE;
+
+	// g_antilag_bbox_compare experiment: everyone is taken back now (above, or by the caller
+	// when !do_antilag, e.g. shotgun); first see who this bullet hits with the present hitbox sizes
+	bool cmp = false;
+	float cmp_lag = 0;
+	if (autocvar_g_antilag_bbox_compare && autocvar_g_antilag_bbox && IS_REAL_CLIENT(this)
+	&& (cmp_lag = antilag_getlag(this)))
+	{
+		++antilag_cmp_shots;
+		if (antilag_bbox_present_all(this, true))
+		{
+			++antilag_cmp_rewound;
+			cmp = true;
+			fireBullet_compare(this, start, dir, end, max_solid_penetration, headshot_multiplier);
+			antilag_bbox_present_all(this, false);
+		}
+	}
 
 	WarpZone_trace_forent = this;
 
@@ -454,6 +625,11 @@ void fireBullet_falloff(entity this, .entity weaponentity, vector start, vector 
 		if (hit && hit != WarpZone_trace_forent && hit != fireBullet_last_hit)
 		{
 			fireBullet_last_hit = hit;
+			if (cmp && IS_PLAYER(hit)) // g_antilag_bbox_compare experiment
+			{
+				hit.antilag_cmp_real = true;
+				hit.antilag_cmp_dead = IS_DEAD(hit);
+			}
 			yoda = 0;
 			MUTATOR_CALLHOOK(FireBullet_Hit, this, hit, start, end, damage, this.(weaponentity));
 			damage = M_ARGV(4, float);
@@ -461,6 +637,8 @@ void fireBullet_falloff(entity this, .entity weaponentity, vector start, vector 
 			{
 				damage *= headshot_multiplier;
 				headshot = true;
+				if (cmp)
+					hit.antilag_cmp_real_hs = true;
 			}
 			bool gooddamage = accuracy_isgooddamage(this, hit);
 
@@ -546,6 +724,9 @@ void fireBullet_falloff(entity this, .entity weaponentity, vector start, vector 
 
 	if (headshot)
 		Send_Notification(NOTIF_ONE, this, MSG_ANNCE, ANNCE_HEADSHOT);
+
+	if (cmp)
+		antilag_bbox_compare_finish(this, cmp_lag, DEATH_WEAPONOF(dtype).netname);
 
 	if (lag)
 		antilag_restore_all(this);
