@@ -585,6 +585,7 @@ void PlayerDamage(entity this, entity inflictor, entity attacker, float damage, 
 		}
 		// shootable corpse
 		this.solid = SOLID_CORPSE;
+		this.dpcollisionmask = DPCONTENTS_CORPSE; // don't block enemies
 		PS(this).ballistics_density = autocvar_g_ballistics_density_corpse;
 		// don't stick to the floor
 		UNSET_ONGROUND(this);

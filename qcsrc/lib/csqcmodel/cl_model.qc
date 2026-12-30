@@ -213,6 +213,9 @@ void CSQCModel_Draw(entity this)
 	this.csqcmodel_teleported = 0;
 }
 
+IntrusiveList g_csqcmodels;
+STATIC_INIT(g_csqcmodels) { g_csqcmodels = IL_NEW(); }
+
 entity CSQCModel_players[255]; // 255 is engine limit on maxclients
 
 void CSQCModel_remove(entity this)
@@ -227,6 +230,8 @@ NET_HANDLE(ENT_CLIENT_MODEL, bool isnew)
 
 	// some nice flags for CSQCMODEL_IF and the hooks
 	bool isplayer = (psf & ISPLAYER_CLIENT) || (this.entnum >= 1 && this.entnum <= maxclients);
+	if (isnew)
+		IL_PUSH(g_csqcmodels, this);
 	if (isnew && isplayer)
 	{
 		CSQCModel_players[this.entnum - 1] = this;

@@ -1886,7 +1886,8 @@ void GameCommand_fixplayercollisions(int request) {
 	{
 		case CMD_REQUEST_COMMAND:
 		{
-			FOREACH_CLIENT(true, {
+			// not for dead players: they must keep the mask of a corpse, and get a new one when they respawn
+			FOREACH_CLIENT(!IS_DEAD(it), {
 				LOG_INFO("Fixing\n");
 				SetPlayerCollision(it);
 			});

@@ -593,8 +593,8 @@ void GiveWarmupResources(entity this)
 
 void SetPlayerCollision(entity this)
 {
-
 	this.dphitcontentsmask = DPCONTENTS_SOLID;
+	this.dpcollisionmask = 0;
 
 	if (IS_OBSERVER(this) || IS_SPEC(this)) {
 		if (autocvar_g_playerclip_collisions)

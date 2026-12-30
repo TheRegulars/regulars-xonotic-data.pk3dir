@@ -154,6 +154,41 @@ void CSQCPlayer_Physics(entity this)
 			((IS_ONGROUND(this)) ? PMF_ONGROUND : 0);
 }
 
+/// Players and other things can choose what they count as (.dpcollisionmask), so that only some players
+/// collide with them. Many engines don't know that field. So during the prediction, hide everything that
+/// doesn't block this player, and look for DPCONTENTS_BODY if something does.
+.float predict_solid;
+.bool predict_hidden;
+void CSQCPlayer_HideNonBlockers(entity this)
+{
+	int hits = this.dphitcontentsmask;
+	if (!hits) return; // the engine's defaults
+
+	IL_EACH(g_csqcmodels, it != this && (it.solid == SOLID_SLIDEBOX || it.solid == SOLID_BBOX || it.solid == SOLID_CORPSE),
+	{
+		// the same rule as in the engine
+		int counts_as = it.dpcollisionmask;
+		if (!counts_as)
+			counts_as = (it.solid == SOLID_CORPSE) ? DPCONTENTS_CORPSE : DPCONTENTS_BODY;
+		if (counts_as & hits)
+		{
+			this.dphitcontentsmask |= DPCONTENTS_BODY;
+			continue;
+		}
+		it.predict_solid = it.solid;
+		it.predict_hidden = true;
+		it.solid = SOLID_NOT;
+	});
+}
+void CSQCPlayer_ShowNonBlockers()
+{
+	IL_EACH(g_csqcmodels, it.predict_hidden,
+	{
+		it.solid = it.predict_solid;
+		it.predict_hidden = false;
+	});
+}
+
 void CSQCPlayer_PredictTo(entity this, float endframe, bool apply_error)
 {
 	CSQCPlayer_Unpredict(this);
@@ -184,6 +219,9 @@ void CSQCPlayer_PredictTo(entity this, float endframe, bool apply_error)
 	}
 	else
 	{
+		int mask_save = this.dphitcontentsmask;
+		CSQCPlayer_HideNonBlockers(this);
+
 		do
 		{
 			if (!getinputstate(csqcplayer_moveframe)) break;
@@ -201,6 +239,9 @@ void CSQCPlayer_PredictTo(entity this, float endframe, bool apply_error)
 			++csqcplayer_moveframe;
 		}
 		while (csqcplayer_moveframe < endframe);
+
+		CSQCPlayer_ShowNonBlockers();
+		this.dphitcontentsmask = mask_save;
 	}
 
 	// add in anything that was applied after (for low packet rate protocols)

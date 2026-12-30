@@ -52,6 +52,7 @@ void W_GuideProjectile(entity this, .entity weaponentity, float guide_start_time
 MACRO_BEGIN \
 	(e).solid = SOLID_CORPSE; \
 	(e).dphitcontentsmask = DPCONTENTS_SOLID | DPCONTENTS_BODY | DPCONTENTS_CORPSE; \
+	(e).dpcollisionmask = DPCONTENTS_CORPSE; /* some engines count SOLID_CORPSE as DPCONTENTS_BODY too */ \
 	if (!autocvar_g_projectiles_interact || (autocvar_g_projectiles_interact == 1 && (e).classname != "blasterbolt")) \
 		(e).clipgroup = 1; \
 MACRO_END
