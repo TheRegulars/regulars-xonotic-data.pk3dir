@@ -618,6 +618,18 @@ void SetPlayerCollision(entity this)
 		this.dphitcontentsmask |= DPCONTENTS_BOTCLIP;
 }
 
+/// Applies changes of g_disable_player_collision to the players who are already in the game
+float disable_player_collision_prev;
+void PlayerCollision_CheckCvar()
+{
+	if (disable_player_collision_prev == autocvar_g_disable_player_collision)
+		return;
+	disable_player_collision_prev = autocvar_g_disable_player_collision;
+
+	// not for dead players: they must keep the mask of a corpse, and get a new one when they respawn
+	FOREACH_CLIENT(!IS_DEAD(it), { SetPlayerCollision(it); });
+}
+
 void PutPlayerInServer(entity this)
 {
 	if (MUTATOR_CALLHOOK(ForbidSpawn, this))

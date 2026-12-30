@@ -360,6 +360,7 @@ void StartFrame()
 		GameLogEcho(":startdelay_ended");
 	game_delay_last = game_delay;
 
+	PlayerCollision_CheckCvar();
 	CreatureFrame_All();
 	CheckRules_World();
 
